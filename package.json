@@ -4,7 +4,8 @@
   "private": true,
   "description": "Browser AR lens: dōjutsu eye effects and hand-seal jutsu, powered by MediaPipe.",
   "scripts": {
-    "start": "node server.js 8080"
+    "start": "node server.js 8080",
+    "test": "node --test tests/seals.test.mjs"
   },
   "license": "MIT"
 }
