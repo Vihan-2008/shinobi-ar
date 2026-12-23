@@ -474,6 +474,7 @@ class App {
       const c = fx.find(ShadowClones);
       if (c && !c.ending) { c.dispel(); this.ui.toast('Clones dispelled'); return; }
     }
+    if (id === 'clone' && !this.cameraOn) { this.ui.toast('Shadow clones are copies of you, so turn the camera on first.'); return; }
     if (id === 'rasengan') {
       const all = fx.effects.filter(e => e instanceof Rasengan && !e.done && !e.ending);
       const main = all.find(e => !e.silent);
@@ -926,10 +927,12 @@ class App {
       this.lastVideoTime = this.video.currentTime;
       this.track(now, dt);
     } else if (!this.cameraOn) {
-      this.ui.setSealLive(null, 0, matchMedia('(pointer: coarse)').matches ? 'Camera off: open Jutsu and press Cast' : 'Camera off: press 1–0, −, = to enter seals');
+      this.ui.setSealLive(null, 0, matchMedia('(pointer: coarse), (max-width: 860px)').matches ? 'Camera off: open Jutsu and press Cast' : 'Camera off: press 1–0, −, = to enter seals');
     }
 
     // 2. Simulation
+    fx.preview = !this.cameraOn;
+    fx.visibleW = this.settings.fit === 'contain' ? W : Math.min(W, H * innerWidth / innerHeight); // an upright phone shows only the middle of the picture
     fx.update(dt);
     this.chakra = Math.min(100, this.chakra + dt * 9);
     if (this.pendingScale && !fx.effects.length) this.applyRenderScale();

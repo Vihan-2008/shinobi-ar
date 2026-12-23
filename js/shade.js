@@ -73,6 +73,7 @@ const FRAG = {
     float wid = mix(.78, .16, sat(up / 1.75)) * smoothstep(-.12, .16, up);
     float x = d.x + w.x * .55 * sat(up);
     float body = 1.35 - abs(x) / max(wid, .001) - up * .3 + (f - .5) * 1.25 + (t - .5) * .8;
+    body -= smoothstep(.3, -.08, up) * (.35 + t * 1.5); // ragged at the foot, never a cut edge
     body *= B.x;
     float k = smoothstep(.0, .16, body);
     float rim = smoothstep(-.12, .05, body) * smoothstep(.42, .06, body);
