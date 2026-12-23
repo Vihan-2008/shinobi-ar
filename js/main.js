@@ -932,7 +932,7 @@ class App {
 
     // 2. Simulation
     fx.preview = !this.cameraOn;
-    fx.visibleW = Math.min(W, H * innerWidth / innerHeight); // an upright phone shows only the middle of the picture
+    fx.visibleW = this.settings.fit === 'contain' ? W : Math.min(W, H * innerWidth / innerHeight); // an upright phone shows only the middle of the picture
     fx.update(dt);
     this.chakra = Math.min(100, this.chakra + dt * 9);
     if (this.pendingScale && !fx.effects.length) this.applyRenderScale();
