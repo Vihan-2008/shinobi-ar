@@ -80,7 +80,7 @@ js/dojutsu.js     procedural eye patterns and the eye renderer
 js/seals.js       easy-seal rules, k-NN trainer, stabiliser, sequence matcher
 js/effects.js     every jutsu / ability effect and the FX compositor
 js/particles.js   sprites and pooled particle system
-js/shade.js       sfire, lightning, water, chakra and distortion shaders (falls back to plain drawing without a graphics chip)
+js/shade.js       fire, lightning, water, chakra and distortion shaders (falls back to plain drawing without a graphics chip)
 js/audio.js       Web Audio sound effects
 js/music.js       your own optional character songs (IndexedDB)
 js/voice.js       Web Speech voice commands
