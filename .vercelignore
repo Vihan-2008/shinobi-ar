@@ -4,3 +4,5 @@ start.bat
 package.json
 README.md
 .gitignore
+tests/
+.github/
