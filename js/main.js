@@ -23,14 +23,15 @@ const SETTINGS_KEY = 'shinobi-ar.settings.v1';
  * Performance levels. "Auto" starts high and steps down when the frame budget is blown, so a
  * slower laptop gets a lighter app instead of a frozen one.
  *   scale       internal render resolution (the canvas is stretched to the screen)
+ *   shade       resolution of the shader layer, as a share of the frame
  *   fps         render cap
  *   splitDetect run face and hand models on alternate camera frames
  *   segEvery    run body segmentation every Nth camera frame
  */
 const LEVELS = [
-  { name: 'low', scale: 0.6, particles: 0.4, maxParticles: 700, fps: 30, splitDetect: true, segEvery: 3 },
-  { name: 'medium', scale: 0.8, particles: 0.7, maxParticles: 1500, fps: 40, splitDetect: true, segEvery: 2 },
-  { name: 'high', scale: 1, particles: 1, maxParticles: 2600, fps: 60, splitDetect: false, segEvery: 1 },
+  { name: 'low', scale: 0.6, shade: 0.45, particles: 0.4, maxParticles: 700, fps: 30, splitDetect: true, segEvery: 3 },
+  { name: 'medium', scale: 0.8, shade: 0.6, particles: 0.7, maxParticles: 1500, fps: 40, splitDetect: true, segEvery: 2 },
+  { name: 'high', scale: 1, shade: 0.8, particles: 1, maxParticles: 2600, fps: 60, splitDetect: false, segEvery: 1 },
 ];
 const LEVEL_INDEX = { low: 0, medium: 1, high: 2 };
 
@@ -249,6 +250,7 @@ class App {
     this.level = LEVELS[this.levelIdx];
     this.fx.ps.scale = this.level.particles;
     this.fx.ps.max = this.level.maxParticles;
+    this.fx.shade.scale = this.level.shade;
     // Changing resolution mid-jutsu would shift effects, so it waits for a quiet moment.
     if (this.level.scale !== this.renderScale) this.pendingScale = true;
   }
@@ -954,6 +956,7 @@ class App {
       b.globalCompositeOperation = 'source-over';
       b.globalAlpha = 1;
     }
+    fx.drawLight(b);
     if (this.cameraOn) this.dojutsu.render(b, this.face, now, dt);
 
     // 4. Compose
