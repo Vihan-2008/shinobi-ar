@@ -926,7 +926,7 @@ class App {
       this.lastVideoTime = this.video.currentTime;
       this.track(now, dt);
     } else if (!this.cameraOn) {
-      this.ui.setSealLive(null, 0, 'Camera off: press 1–0, −, = to enter seals');
+      this.ui.setSealLive(null, 0, matchMedia('(pointer: coarse)').matches ? 'Camera off: open Jutsu and press Cast' : 'Camera off: press 1–0, −, = to enter seals');
     }
 
     // 2. Simulation

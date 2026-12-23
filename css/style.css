@@ -104,6 +104,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
   position: absolute; top: 76px; bottom: 24px; width: var(--rail-w); z-index: 15;
   overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--hair-strong) transparent;
   transition: opacity .3s;
+  padding-bottom: 32px; -webkit-mask-image: linear-gradient(#000 calc(100% - 32px), transparent); mask-image: linear-gradient(#000 calc(100% - 32px), transparent); /* fades where there is more to scroll to */
 }
 .rail-left { left: var(--edge); }
 .rail-right { right: var(--edge); width: 290px; }
@@ -352,6 +353,8 @@ input[type=range]:focus-visible::-webkit-slider-thumb { background: var(--shu); 
   .wordmark .kj { font-size: 20px; }
   #btnGuide { display: none; }
   .seal-hands { display: none; }
+  .modal-head .tabs { order: 1; width: 100%; gap: 14px; }
+  .tabs button { font-size: 13px; letter-spacing: .04em; white-space: nowrap; }
 }
 
 @media (prefers-reduced-motion: reduce) {
