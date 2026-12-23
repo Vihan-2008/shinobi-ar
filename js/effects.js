@@ -2,7 +2,7 @@
 
 import {
   glowSprite, puffSprite, blackFlameSprite, rockSprite, flameSprite, ParticleSystem,
-  rand, clamp, lerp, easeOut, easeIn, easeInOut, mulberry32,
+  rand, clamp, lerp, easeOut, easeIn, mulberry32,
 } from './particles.js';
 import { patternCanvas } from './dojutsu.js';
 import { HAND_CONNECTIONS, FACE_IDX } from './tracking.js';

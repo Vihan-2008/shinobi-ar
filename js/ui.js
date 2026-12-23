@@ -1,6 +1,6 @@
 // DOM side of the app: rails, seal readout, mix sheet, modals, settings and the seal trainer.
 
-import { SEALS, SEAL_MAP, JUTSUS, EYES, EYE_ORDER, PRESETS, ABILITIES, FAMILY_LABEL } from './config.js';
+import { SEALS, SEAL_MAP, JUTSUS, EYES, EYE_ORDER, PRESETS, ABILITIES } from './config.js';
 import { drawEyeIcon } from './dojutsu.js';
 import { THEMES, THEME_ORDER } from './music.js';
 
