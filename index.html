@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval' 'sha256-x3FTNDSsGgrh07P7RIbYCAkNaaObUAHoXk6/5x90Pl8='; connect-src 'self' https://cdn.jsdelivr.net https://storage.googleapis.com; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval' 'sha256-x3FTNDSsGgrh07P7RIbYCAkNaaObUAHoXk6/5x90Pl8='; connect-src 'self' https://cdn.jsdelivr.net https://storage.googleapis.com; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <!-- Pins the exact MediaPipe build (same bytes as the official npm package); the browser refuses a tampered copy. -->
@@ -10,9 +10,6 @@
   <title>Shinobi AR</title>
   <meta name="description" content="Augmented-reality dōjutsu and hand-seal jutsu lens that runs entirely in your browser.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23c4001a'/%3E%3Ccircle cx='32' cy='32' r='30' fill='none' stroke='%23000' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='7' fill='%23000'/%3E%3Ccircle cx='32' cy='14' r='5' fill='%23000'/%3E%3Ccircle cx='47.6' cy='41' r='5' fill='%23000'/%3E%3Ccircle cx='16.4' cy='41' r='5' fill='%23000'/%3E%3C/svg%3E">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=Yuji+Syuku&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -114,7 +111,8 @@
   <!-- ───────── Start ───────── -->
   <div class="overlay" id="startScreen">
     <div class="start">
-      <canvas id="emblem" width="192" height="192" aria-hidden="true"></canvas>
+      <canvas id="emblem" width="680" height="680" aria-hidden="true"></canvas>
+      <div class="start-body">
       <h1>Shinobi AR</h1>
       <p class="start-lead">Puts the Sharingan, Mangekyō, Rinnegan and Byakugan on your own eyes and reads your hand seals to cast jutsu. It needs your webcam. Video stays on this device.</p>
       <table class="load-table" id="loadList">
@@ -129,6 +127,7 @@
         <button class="text-btn" id="btnNoCam">Preview without camera</button>
       </div>
       <p class="fine">Best in Chrome or Edge. Fan project, not affiliated with any rights holder.</p>
+      </div>
     </div>
   </div>
 

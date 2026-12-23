@@ -23,14 +23,15 @@ const SETTINGS_KEY = 'shinobi-ar.settings.v1';
  * Performance levels. "Auto" starts high and steps down when the frame budget is blown, so a
  * slower laptop gets a lighter app instead of a frozen one.
  *   scale       internal render resolution (the canvas is stretched to the screen)
+ *   shade       resolution of the shader layer, as a share of the frame
  *   fps         render cap
  *   splitDetect run face and hand models on alternate camera frames
  *   segEvery    run body segmentation every Nth camera frame
  */
 const LEVELS = [
-  { name: 'low', scale: 0.6, particles: 0.4, maxParticles: 700, fps: 30, splitDetect: true, segEvery: 3 },
-  { name: 'medium', scale: 0.8, particles: 0.7, maxParticles: 1500, fps: 40, splitDetect: true, segEvery: 2 },
-  { name: 'high', scale: 1, particles: 1, maxParticles: 2600, fps: 60, splitDetect: false, segEvery: 1 },
+  { name: 'low', scale: 0.6, shade: 0.45, particles: 0.4, maxParticles: 700, fps: 30, splitDetect: true, segEvery: 3 },
+  { name: 'medium', scale: 0.8, shade: 0.6, particles: 0.7, maxParticles: 1500, fps: 40, splitDetect: true, segEvery: 2 },
+  { name: 'high', scale: 1, shade: 0.8, particles: 1, maxParticles: 2600, fps: 60, splitDetect: false, segEvery: 1 },
 ];
 const LEVEL_INDEX = { low: 0, medium: 1, high: 2 };
 
@@ -249,6 +250,7 @@ class App {
     this.level = LEVELS[this.levelIdx];
     this.fx.ps.scale = this.level.particles;
     this.fx.ps.max = this.level.maxParticles;
+    this.fx.shade.scale = this.level.shade;
     // Changing resolution mid-jutsu would shift effects, so it waits for a quiet moment.
     if (this.level.scale !== this.renderScale) this.pendingScale = true;
   }
@@ -924,7 +926,7 @@ class App {
       this.lastVideoTime = this.video.currentTime;
       this.track(now, dt);
     } else if (!this.cameraOn) {
-      this.ui.setSealLive(null, 0, 'Camera off: press 1–0, −, = to enter seals');
+      this.ui.setSealLive(null, 0, matchMedia('(pointer: coarse)').matches ? 'Camera off: open Jutsu and press Cast' : 'Camera off: press 1–0, −, = to enter seals');
     }
 
     // 2. Simulation
@@ -954,6 +956,7 @@ class App {
       b.globalCompositeOperation = 'source-over';
       b.globalAlpha = 1;
     }
+    fx.drawLight(b);
     if (this.cameraOn) this.dojutsu.render(b, this.face, now, dt);
 
     // 4. Compose
@@ -1170,17 +1173,18 @@ class App {
   drawEmblem() {
     const c = $('#emblem');
     const x = c.getContext('2d');
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     let a = 0;
     const draw = () => {
       if ($('#startScreen').classList.contains('hidden')) return;
       a += 0.012;
-      x.clearRect(0, 0, 192, 192);
+      x.clearRect(0, 0, 680, 680);
       x.save();
-      x.translate(96, 96);
+      x.translate(340, 340);
       x.rotate(a);
-      x.drawImage(patternCanvas('ms_itachi'), -92, -92, 184, 184);
+      x.drawImage(patternCanvas('ms_itachi'), -326, -326, 652, 652);
       x.restore();
-      requestAnimationFrame(draw);
+      if (!still) requestAnimationFrame(draw);
     };
     draw();
   }

@@ -1,13 +1,16 @@
 // Jutsu & dōjutsu-ability visual effects, plus the FX manager that layers them.
 
 import {
-  glowSprite, puffSprite, blackFlameSprite, rockSprite, flameSprite, ParticleSystem,
-  rand, clamp, lerp, easeOut, easeIn, easeInOut, mulberry32,
+  glowSprite, puffSprite, blackFlameSprite, rockSprite, flameSprite, litSprite, fbmTile, ParticleSystem,
+  rand, clamp, lerp, easeOut, easeIn, mulberry32,
 } from './particles.js';
 import { patternCanvas } from './dojutsu.js';
 import { HAND_CONNECTIONS, FACE_IDX } from './tracking.js';
+import { Shade } from './shade.js';
 
 const TAU = Math.PI * 2;
+const hexRgb = h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+const unit = h => hexRgb(h).map(v => v / 255);
 const pick = arr => arr[(Math.random() * arr.length) | 0];
 
 /* ═════════════════════════ FX manager ═════════════════════════ */
@@ -16,6 +19,7 @@ export class FX {
   constructor(sfx) {
     this.sfx = sfx;
     this.ps = new ParticleSystem(3500);
+    this.shade = new Shade();
     this.effects = [];
     this.world = { face: null, hands: [], W: 1280, H: 720 };
     this.shakeAmt = 0;
@@ -28,7 +32,7 @@ export class FX {
     this.auraCanvas = document.createElement('canvas');
     this.spr = {
       fire: [glowSprite('#fff7d0', 64, 0.35), glowSprite('#ffd04a', 64, 0.25), glowSprite('#ff8a1a', 64, 0.18), glowSprite('#e0400e', 64, 0.12), glowSprite('#8a1a06', 64, 0.1)],
-      fireSmoke: puffSprite('#2c2420', 96, 3),
+      fireSmoke: puffSprite('#3a302a', 128, 3),
       smoke: [puffSprite('#f4f1ea', 128, 1), puffSprite('#e2ddd4', 128, 2), puffSprite('#cfcac0', 128, 3), puffSprite('#ffffff', 128, 4)],
       blue: glowSprite('#3d8bff', 64, 0.1),
       cyan: glowSprite('#9fe6ff', 48, 0.25),
@@ -37,8 +41,8 @@ export class FX {
       purple: glowSprite('#b48cff', 64, 0.15),
       violetRim: glowSprite('#8c1450', 48, 0.1),
       black: [blackFlameSprite(96, 1), blackFlameSprite(96, 2), blackFlameSprite(96, 3), blackFlameSprite(96, 4)],
-      dust: [puffSprite('#8a735a', 96, 5), puffSprite('#a08868', 96, 6)],
-      rocks: [rockSprite(32, 1), rockSprite(32, 2), rockSprite(32, 3), rockSprite(32, 4)],
+      dust: [puffSprite('#8a735a', 128, 5), puffSprite('#a08868', 128, 6)],
+      rocks: [rockSprite(48, 1), rockSprite(48, 2), rockSprite(48, 3), rockSprite(48, 4)],
       water: glowSprite('#7fd3ff', 48, 0.35),
       foam: glowSprite('#effcff', 32, 0.5),
       ember: glowSprite('#ffb347', 32, 0.45),
@@ -70,6 +74,7 @@ export class FX {
     }
     this.effects = this.effects.filter(e => !e.done);
     this.ps.update(dt);
+    this.shade.time += dt;
     this.shakeAmt = Math.max(0, this.shakeAmt - dt * 40);
     for (const f of this.flashes) f.a -= dt * f.decay;
     this.flashes = this.flashes.filter(f => f.a > 0);
@@ -109,8 +114,45 @@ export class FX {
     return m;
   }
 
-  drawBack(ctx) { for (const e of this.effects) e.hasBack && e.drawBack(ctx); }
-  draw(ctx) { for (const e of this.effects) e.draw(ctx); }
+  drawBack(ctx) {
+    for (const e of this.effects) e.hasBack && e.drawBack(ctx);
+    this.shade.flush(ctx, this.W, this.H);
+  }
+  draw(ctx) {
+    for (const e of this.effects) e.draw(ctx);
+    this.shade.flush(ctx, this.W, this.H);
+  }
+
+  /**
+   * Let the jutsu light the scene: the room dims a little and whatever is near the effect is lit in
+   * its colour. Runs on the camera layer before anything is cut out of it, so you, your eyes and your
+   * clones all catch the light.
+   */
+  drawLight(b) {
+    let dim = 0;
+    const lights = [];
+    for (const e of this.effects) {
+      const l = !e.done && !e.silent && e.light();
+      if (l && l.k > 0.01) { lights.push(l); dim = Math.max(dim, (l.dim ?? 0.4) * clamp(l.k)); }
+    }
+    if (!lights.length) return;
+    const { W, H } = this;
+    b.save();
+    b.globalAlpha = dim;
+    b.fillStyle = '#05060c';
+    b.fillRect(0, 0, W, H);
+    b.globalAlpha = 1;
+    b.globalCompositeOperation = 'color-dodge';
+    for (const l of lights.slice(0, 3)) {
+      const c = hexRgb(l.color), g = b.createRadialGradient(l.x, l.y, 0, l.x, l.y, l.r);
+      for (const [at, v] of [[0, 0.72], [0.25, 0.52], [0.55, 0.24], [0.8, 0.07], [1, 0]]) {
+        g.addColorStop(at, `rgb(${c.map(q => Math.round(q * v * clamp(l.k))).join(',')})`);
+      }
+      b.fillStyle = g;
+      b.fillRect(l.x - l.r, l.y - l.r, l.r * 2, l.r * 2);
+    }
+    b.restore();
+  }
   drawParticles(ctx) { this.ps.draw(ctx); }
   drawTop(ctx) {
     for (const e of this.effects) e.drawTop(ctx);
@@ -367,6 +409,8 @@ class Effect {
   get hands() { const hs = this.fx.world.hands; return this.xf ? this.fx.xfHands(hs, this.xf()) : hs; }
   get ps() { return this.fx.ps; }
   get S() { return this.fx.spr; }
+  /** The shader layer, or null when this device draws effects the plain way. */
+  get gl() { return this.fx.shade.ok ? this.fx.shade : null; }
   get snd() { return this.silent ? MUTE : this.fx.sfx; }
   shake(a) { if (!this.silent) this.fx.shake(a); }
   flash(...args) { if (!this.silent) this.fx.flash(...args); }
@@ -387,6 +431,8 @@ class Effect {
   drawBack() {}
   draw() {}
   drawTop() {}
+  /** The light this effect throws on the scene: { x, y, r, color, k, dim } or null. */
+  light() { return null; }
   modeWeight() { return 0; }
   finish() {
     if (this.done) return;
@@ -401,6 +447,7 @@ export class Fireball extends Effect {
   constructor(fx, opts) {
     super(fx, opts);
     this.dur = 3.5;
+    this.seed = Math.random();
     this.o = this.mouth();
     this.snd.fire(2.9);
   }
@@ -412,7 +459,7 @@ export class Fireball extends Effect {
     super.update(dt);
     const t = this.t, S = this.S, ps = this.ps;
     const m = this.mouth();
-    const o = this.o;
+    const o = this.o, gl = this.gl;
     o.x = lerp(o.x, m.x, 0.35); o.y = lerp(o.y, m.y, 0.35); o.s = lerp(o.s, m.s, 0.2);
     if (t < 0.55) {
       for (let i = ps.count(110 * this.rateK, dt); i > 0; i--) {
@@ -422,7 +469,13 @@ export class Fireball extends Effect {
       const k = (t - 0.55) / 2.2;
       const R = o.s * (0.35 + 4.4 * Math.pow(k, 1.45));
       const b = this.ball = { x: lerp(o.x, this.W / 2, k * 0.4), y: lerp(o.y, this.H * 0.5, k * 0.4) - k * o.s * 0.25, R };
-      const rate = (460 * Math.min(1, 200 / R) + 45) * this.rateK;
+      if (gl) {
+        for (let i = ps.count(150 * this.rateK, dt); i > 0; i--) {
+          const a = rand(0, TAU), v = R * rand(1.2, 3.2);
+          ps.emit({ x: b.x + Math.cos(a) * R * 0.75, y: b.y + Math.sin(a) * R * 0.75, vx: Math.cos(a) * v, vy: Math.sin(a) * v - R * 0.9, drag: 1.4, life: rand(0.35, 0.9), size: rand(3, 8), size1: 1, sprite: S.ember, stretch: 0.03 });
+        }
+      }
+      const rate = gl ? 0 : (460 * Math.min(1, 200 / R) + 45) * this.rateK;
       for (let i = ps.count(rate, dt); i > 0; i--) {
         const a = rand(0, TAU), r = R * Math.sqrt(Math.random()) * 0.8;
         ps.emit({
@@ -431,7 +484,7 @@ export class Fireball extends Effect {
           drag: 1.6, life: rand(0.35, 0.7), size: R * rand(0.3, 0.5), size1: R * rand(0.55, 0.85), sprites: S.fire, rot: rand(0, TAU), alpha: 0.42,
         });
       }
-      for (let i = ps.count(160 * this.rateK, dt); i > 0; i--) {
+      for (let i = ps.count(gl ? 0 : 160 * this.rateK, dt); i > 0; i--) {
         const u = Math.random();
         ps.emit({ x: lerp(o.x, b.x, u) + rand(-8, 8), y: lerp(o.y, b.y, u), vx: rand(-30, 30), vy: rand(-80, 0), life: 0.25, size: lerp(o.s * 0.2, R * 0.6, u), size1: lerp(o.s * 0.1, R * 0.4, u), sprites: S.fire, alpha: 0.5 });
       }
@@ -449,9 +502,20 @@ export class Fireball extends Effect {
     }
     if (t > this.dur) this.finish();
   }
+  light() {
+    const b = this.ball;
+    if (!b) return null;
+    return { x: b.x, y: b.y, r: Math.max(b.R * 3.4, this.W * 0.42), color: '#ff8a3a', k: clamp((this.t - 0.55) / 0.3) * rand(0.86, 1), dim: 0.42 };
+  }
   draw(ctx) {
     const b = this.ball;
     if (!b) return;
+    if (this.gl) {
+      const o = this.o, m = b.R * 1.75, x = Math.min(b.x - m, o.x - o.s * 0.3), y = Math.min(b.y - m * 1.1, o.y - o.s * 0.3);
+      this.gl.quad('fire', x, y, Math.max(b.x + m, o.x + o.s * 0.3) - x, Math.max(b.y + m, o.y + o.s * 0.3) - y,
+        { A: [o.x, o.y, b.x, b.y], B: [o.s * 0.1, b.R, this.seed, clamp((this.t - 0.55) / 0.15) * clamp((2.75 - this.t) / 0.18)] });
+      return;
+    }
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.R * 1.25);
@@ -477,14 +541,14 @@ export class PhoenixFlower extends Effect {
     for (let i = 0; i < n; i++) {
       const a = -Math.PI / 2 + (i / (n - 1) - 0.5) * Math.PI * 1.5 + rand(-0.15, 0.15);
       const sp = rand(280, 520) * (this.W / 1280);
-      this.balls.push({ x: this.o.x, y: this.o.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, delay: i * 0.07 + rand(0, 0.05), r: this.o.s * 0.06, wob: rand(0, TAU), launched: false });
+      this.balls.push({ x: this.o.x, y: this.o.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, delay: i * 0.07 + rand(0, 0.05), seed: Math.random(), r: this.o.s * 0.06, wob: rand(0, TAU), launched: false });
     }
     this.dur = 2.9;
     this.snd.fire(1.8);
   }
   update(dt) {
     super.update(dt);
-    const S = this.S, ps = this.ps;
+    const S = this.S, ps = this.ps, gl = this.gl;
     for (const b of this.balls) {
       if (this.t < b.delay) continue;
       if (!b.launched) { b.launched = true; this.snd.whoosh(0.4, true); }
@@ -493,6 +557,12 @@ export class PhoenixFlower extends Effect {
       b.x += (b.vx + Math.sin(age * 6 + b.wob) * 40) * dt;
       b.y += b.vy * dt;
       b.r = this.o.s * (0.06 + age * 0.13);
+      if (gl) {
+        for (let i = ps.count(38 * this.rateK, dt); i > 0; i--) {
+          ps.emit({ x: b.x + rand(-1, 1) * b.r, y: b.y + rand(-1, 1) * b.r, vx: -b.vx * 0.3 + rand(-70, 70), vy: -b.vy * 0.3 + rand(-120, 20), life: rand(0.3, 0.8), size: rand(3, 7), size1: 1, sprite: S.ember, stretch: 0.03 });
+        }
+        continue;
+      }
       for (let i = ps.count(160 * this.rateK, dt); i > 0; i--) {
         ps.emit({ x: b.x + rand(-1, 1) * b.r * 0.5, y: b.y + rand(-1, 1) * b.r * 0.5, vx: -b.vx * 0.2 + rand(-30, 30), vy: -b.vy * 0.2 - 40, life: rand(0.25, 0.5), size: b.r * 2.2, size1: b.r * 0.6, sprites: S.fire });
       }
@@ -500,7 +570,24 @@ export class PhoenixFlower extends Effect {
     this.shake(3);
     if (this.t > this.dur) this.finish();
   }
+  light() {
+    const L = this.balls.filter(b => b.launched);
+    if (!L.length) return null;
+    const x = L.reduce((n, b) => n + b.x, 0) / L.length, y = L.reduce((n, b) => n + b.y, 0) / L.length;
+    return { x, y, r: this.W * 0.55, color: '#ff8f42', k: clamp(this.t / 0.3) * clamp((this.dur - this.t) / 0.6) * rand(0.86, 1), dim: 0.38 };
+  }
   draw(ctx) {
+    if (this.gl) {
+      for (const b of this.balls) {
+        if (!b.launched) continue;
+        const age = this.t - b.delay, v = Math.hypot(b.vx, b.vy) || 1, R = b.r * 1.5, L = Math.min(R * 5, v * age);
+        const ax = b.x - (b.vx / v) * L, ay = b.y - (b.vy / v) * L, m = R * 1.8;
+        const x = Math.min(ax, b.x) - m, y = Math.min(ay, b.y) - m;
+        this.gl.quad('fire', x, y, Math.abs(ax - b.x) + m * 2, Math.abs(ay - b.y) + m * 2,
+          { A: [ax, ay, b.x, b.y], B: [R * 0.12, R, b.seed, clamp(age / 0.12) * clamp((this.dur - this.t) / 0.4)] });
+      }
+      return;
+    }
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const b of this.balls) {
@@ -551,6 +638,7 @@ export class Chidori extends Effect {
     this.dur = 11;
     this.lost = 0;
     this.bolts = [];
+    this.seed = rand(0, 9);
     this.stopSnd = this.snd.chidoriLoop();
     this.onEnd = () => this.stopSnd();
     this.flash('#bfe4ff', 0.45, 3);
@@ -572,10 +660,15 @@ export class Chidori extends Effect {
     } else if (this.anchored) this.lost += dt;
     if (this.lost > 2.2 || this.t > this.dur) { this.finish(); return; }
     const s = this.size;
+    const gl = this.gl;
+    this.hold = (this.hold || 0) - dt;
+    if (!gl || this.hold <= 0) {
+    // A bolt stays for a few frames before it jumps, or the eye only sees flicker.
+    this.hold = rand(0.035, 0.08);
     this.bolts = [];
-    const n = 7 + ((Math.random() * 6) | 0);
+    const n = gl ? 3 : 7 + ((Math.random() * 6) | 0);
     for (let i = 0; i < n; i++) {
-      const long = !this.silent && Math.random() < 0.08;
+      const long = !this.silent && Math.random() < (gl ? 0.16 : 0.08);
       const len = long ? rand(this.W * 0.25, this.W * 0.5) : s * rand(0.7, 2.4);
       const b = makeBolt(this.a.x, this.a.y, rand(0, TAU), len, rand(1.2, 2.4));
       this.bolts.push(b);
@@ -584,19 +677,31 @@ export class Chidori extends Effect {
         this.bolts.push(makeBolt(p[0], p[1], rand(0, TAU), len * 0.4, b.w * 0.6));
       }
     }
+    }
     const S = this.S, ps = this.ps;
     for (let i = ps.count(170 * this.rateK, dt); i > 0; i--) {
       const a = rand(0, TAU), sp = rand(150, 520) * (s / 80);
-      ps.emit({ x: this.a.x, y: this.a.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, ay: 500, life: rand(0.12, 0.35), size: rand(3, 8), sprite: S.spark });
+      ps.emit({ x: this.a.x, y: this.a.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, ay: 500, life: rand(0.12, 0.35), size: rand(3, 7), sprite: S.spark, stretch: 0.025 });
     }
     if (Math.random() < dt * 3) this.shake(3);
   }
+  get fade() { return this.t > this.dur - 0.6 ? clamp((this.dur - this.t) / 0.6) : Math.min(1, this.t / 0.2); }
+  light() { return { x: this.a.x, y: this.a.y, r: Math.max(this.size * 7, this.W * 0.38), color: '#7fbcff', k: this.fade * rand(0.62, 1), dim: 0.46 }; }
   draw(ctx) {
-    const fade = this.t > this.dur - 0.6 ? (this.dur - this.t) / 0.6 : Math.min(1, this.t / 0.2);
+    const fade = this.fade;
     const s = this.size, S = this.S;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = fade;
+    if (this.gl) {
+      const m = s * 4;
+      this.gl.quad('spark', this.a.x - m, this.a.y - m, m * 2, m * 2, { A: [this.a.x, this.a.y, s, this.seed], B: [fade, 2.3, 0, 0] });
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const b of this.bolts) strokeBolt(ctx, b, s / 80);
+      ctx.restore();
+      return;
+    }
     const gr = s * 2.6 * rand(0.85, 1.15);
     ctx.drawImage(S.blue, this.a.x - gr, this.a.y - gr, gr * 2, gr * 2);
     const cr = s * 0.8 * rand(0.8, 1.1);
@@ -618,6 +723,7 @@ export class Rasengan extends Effect {
     this.size = (hand ? hand.size : this.W * 0.07) * k;
     this.anchored = !!hand;
     this.R = 0;
+    this.blade = 0; // 0 = plain ball, 1 = wind blades fully out
     this.mode = null;
     this.shuriken = false;
     this.ending = false;
@@ -656,6 +762,7 @@ export class Rasengan extends Effect {
     const target = this.ending ? 0 : this.size * (this.shuriken ? 0.95 : 0.85);
     this.R = lerp(this.R, target, Math.min(1, dt * (this.ending ? 9 : 4)));
     if (this.ending && this.R < 2) { this.finish(); return; }
+    this.blade = clamp(this.blade + (this.shuriken ? dt * 2.6 : 0));
     const spd = this.shuriken ? 2.2 : 1;
     for (const o of this.orbits) o.th += o.sp * dt * spd;
     const S = this.S, ps = this.ps, R = this.R;
@@ -664,13 +771,19 @@ export class Rasengan extends Effect {
       const x = this.a.x + Math.cos(a) * r, y = this.a.y + Math.sin(a) * r;
       const tx = -Math.sin(a), ty = Math.cos(a);
       const out = this.shuriken ? 1 : -1;
-      ps.emit({ x, y, vx: tx * R * 4 + Math.cos(a) * R * 1.5 * out, vy: ty * R * 4 + Math.sin(a) * R * 1.5 * out, life: 0.3, size: rand(4, 9) * (R / 60), sprite: this.shuriken ? S.white : S.cyan, alpha: 0.8 });
+      ps.emit({ x, y, vx: tx * R * 4 + Math.cos(a) * R * 1.5 * out, vy: ty * R * 4 + Math.sin(a) * R * 1.5 * out, life: 0.3, size: rand(3, 7) * (R / 60), sprite: this.shuriken ? S.white : S.cyan, alpha: 0.8, stretch: 0.03 });
     }
   }
+  light() { return { x: this.a.x, y: this.a.y, r: Math.max(this.R * 8, this.W * 0.34), color: this.shuriken ? '#a9d8ff' : '#62a8ff', k: clamp(this.R / (this.size * 0.7)) * rand(0.93, 1), dim: 0.42 }; }
   draw(ctx) {
     const R = this.R;
     if (R < 1) return;
     const { x, y } = this.a, S = this.S;
+    if (this.gl) {
+      const m = R * (this.shuriken ? 4.2 : 3);
+      this.gl.quad('orb', x - m, y - m, m * 2, m * 2, { A: [x, y, R, this.blade], B: [clamp(R / (this.size * 0.25)), 0, 0, 0] });
+      return;
+    }
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const g1 = R * (this.shuriken ? 3.6 : 2.8);
@@ -795,6 +908,7 @@ export class Summoning extends Effect {
     super(fx);
     this.dur = 6.8;
     this.hasBack = true;
+    this.needsSeg = true; // the beast stands behind you
     this.seed = (Math.random() * 1e6) | 0;
     this.burst = false;
     fx.sfx.whoosh(0.6, false);
@@ -822,7 +936,22 @@ export class Summoning extends Effect {
     }
     if (t > this.dur) this.finish();
   }
-  drawBack(ctx) { this.drawSealCircle(ctx); }
+  drawBack(ctx) {
+    this.drawSealCircle(ctx);
+    if (!this.fx.mask || !this.fx.mask.ready) return;
+    const { k, x, y, w, h } = this.beast();
+    if (k <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = clamp(k * 1.6);
+    ctx.drawImage(beastSprite(), x, y, w, h);
+    ctx.restore();
+  }
+  /** Where the summoned toad is right now; k is how far it has come up. */
+  beast() {
+    const t = this.t, k = easeOut((t - 0.85) / 0.9) * clamp((5.9 - t) / 0.7);
+    const w = Math.min(this.W * 0.92, this.H * 1.5), h = w * 0.68;
+    return { k, w, h, x: this.cx - w / 2, y: this.H * 1.02 - h * (0.55 + 0.45 * k) + Math.sin(t * 2.1) * h * 0.006 };
+  }
   drawSealCircle(ctx) {
     const W = this.W, H = this.H;
     const prog = easeOut(this.t / 0.6);
@@ -869,7 +998,8 @@ export class Summoning extends Effect {
     const a = clamp((t - 1.3) / 0.6) * clamp((5.6 - t) / 0.7);
     const W = this.W, H = this.H;
     const blink = t > 3.4 && t < 3.6 ? 0.12 : 1;
-    const ex = W * 0.15, ey = H * 0.36, er = Math.min(W, H) * 0.075;
+    const B = this.beast(), seen = this.fx.mask && this.fx.mask.ready;
+    const ex = seen ? B.w * BEAST_EYE.x : W * 0.15, ey = seen ? B.y + B.h * BEAST_EYE.y : H * 0.36, er = seen ? B.w * 0.052 : Math.min(W, H) * 0.075;
     ctx.save();
     for (const sx of [-1, 1]) {
       const x = this.cx + sx * ex;
@@ -894,7 +1024,7 @@ export class Summoning extends Effect {
       ctx.fill();
       ctx.fillStyle = '#120a02';
       ctx.beginPath();
-      ctx.ellipse(0, 0, er * 0.16, er * 0.5, 0, 0, TAU);
+      if (seen) ctx.ellipse(0, 0, er * 0.62, er * 0.2, 0, 0, TAU); else ctx.ellipse(0, 0, er * 0.16, er * 0.5, 0, 0, TAU);
       ctx.fill();
       ctx.restore();
     }
@@ -902,40 +1032,48 @@ export class Summoning extends Effect {
   }
 }
 
+/** A giant toad's head and shoulders, modelled as rounded masses and lit once. */
+const BEAST_EYE = { x: 0.187, y: 0.17 };
+let beast = null;
+function beastSprite() {
+  if (beast) return beast;
+  const w = 640, h = 474, N = fbmTile();
+  // x, y, radius x, radius y, height
+  const masses = [[320, 420, 330, 230, 0.8], [320, 215, 236, 132, 1], [200, 92, 62, 58, 1.02], [440, 92, 62, 58, 1.02], [92, 400, 120, 150, 0.98], [548, 400, 120, 150, 0.98], [320, 300, 205, 88, 1.06]];
+  const at = (x, y, k) => N[((((y * k) & 255) << 8) | ((x * k) & 255)) * 4] / 255;
+  beast = litSprite(w, h, (x, y) => {
+    let v = 0;
+    for (const [cx, cy, a, b, z] of masses) { const q = 1 - ((x - cx) / a) ** 2 - ((y - cy) / b) ** 2; if (q > 0) v = Math.max(v, Math.sqrt(q) * z); }
+    if (v <= 0) return 0;
+    const wart = Math.max(0, at(x, y, 2) - 0.66) * 0.12;
+    const mouth = 262 + ((x - 320) / 230) ** 2 * -46, m = Math.abs(y - mouth);
+    const groove = Math.abs(x - 320) < 226 ? Math.max(0, 1 - m / 7) * 0.14 : 0;
+    return clamp(v * 0.86 + wart + (at(x, y, 1) - 0.5) * 0.04 - groove, 0.004, 1.2);
+  }, (l, v, x, y) => {
+    const mark = clamp((at(x + 90, y + 40, 1) - 0.52) * 9), belly = clamp((y - 268) / 60) * clamp(1 - Math.abs(x - 320) / 230);
+    const base = [[176, 78, 44], [104, 40, 38]], k = 0.14 + l * 1.15 + Math.max(0, l - 0.82) * 1.6;
+    const col = [0, 1, 2].map(i => lerp(lerp(base[0][i], base[1][i], mark), [196, 158, 112][i], belly * 0.85));
+    return [Math.min(255, col[0] * k), Math.min(255, col[1] * k), Math.min(255, col[2] * k + 6), clamp(v * 9)];
+  }, 26);
+  return beast;
+}
+
 /* ═════════════════════════ Earth wall ═════════════════════════ */
 
 let rockTexture = null;
 function getRockTexture() {
   if (rockTexture) return rockTexture;
-  const c = document.createElement('canvas');
-  c.width = c.height = 256;
-  const x = c.getContext('2d');
-  const rnd = mulberry32(99);
-  x.fillStyle = '#6d5b49';
-  x.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 60; i++) {
-    const cx = rnd() * 256, cy = rnd() * 256, r = 10 + rnd() * 40;
-    const g = x.createRadialGradient(cx, cy, 0, cx, cy, r);
-    const light = rnd() < 0.5;
-    g.addColorStop(0, light ? 'rgba(170,150,125,0.35)' : 'rgba(30,22,16,0.35)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    x.fillStyle = g;
-    x.fillRect(cx - r, cy - r, r * 2, r * 2);
-  }
-  for (let i = 0; i < 5000; i++) {
-    const v = (rnd() * 120 + 40) | 0;
-    x.fillStyle = `rgba(${v},${(v * 0.88) | 0},${(v * 0.74) | 0},${0.12 + rnd() * 0.2})`;
-    x.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 2.5, 1 + rnd() * 2.5);
-  }
-  x.strokeStyle = 'rgba(25,18,12,0.45)';
-  for (let i = 0; i < 7; i++) {
-    x.lineWidth = 1 + rnd() * 2;
-    let y = rnd() * 256;
-    x.beginPath();
-    x.moveTo(0, y);
-    for (let px = 0; px <= 256; px += 16) { y += (rnd() - 0.5) * 8; x.lineTo(px, y); }
-    x.stroke();
-  }
+  // Layered stone: broad strata, cracks where the ridged noise peaks, lit so every edge catches light.
+  const S = 512, N = fbmTile();
+  const n = (x, y, ch) => N[(((y & 255) << 8) | (x & 255)) * 4 + ch] / 255;
+  const c = litSprite(S, S, (x, y) => {
+    const a = n(x >> 1, y >> 1, 0), b = n(x, y, 1), ridge = n(x >> 1, (y >> 1) + 60, 2);
+    const strata = Math.floor((y / S) * 8 + a * 2.4) * 0.045;
+    return 0.3 + a * 0.5 + b * 0.2 + (strata % 0.09) - Math.max(0, ridge - 0.8) * 1.3 + n(x * 2, y * 2, 1) * 0.08;
+  }, (l, v, x, y) => {
+    const k = 0.28 + l * 1.05, t = n(x >> 1, y >> 1, 1);
+    return [(118 + 34 * t) * k, (98 + 26 * t) * k, (80 + 14 * t) * k, 1];
+  }, 11);
   rockTexture = c;
   return c;
 }
@@ -1021,7 +1159,13 @@ export class EarthWall extends Effect {
       ctx.fillStyle = g;
       ctx.fill();
       ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(28,20,14,0.85)';
+      ctx.strokeStyle = 'rgba(22,15,10,0.85)';
+      ctx.stroke();
+      // the broken top edge catches the light
+      ctx.lineWidth = Math.max(3, s.w * 0.035);
+      ctx.strokeStyle = 'rgba(232,206,168,0.55)';
+      ctx.beginPath();
+      s.top.forEach(([x, y], i) => (i ? ctx.lineTo(x, y + ctx.lineWidth * 0.5) : ctx.moveTo(x, y + ctx.lineWidth * 0.5)));
       ctx.stroke();
       ctx.lineWidth = 2;
       ctx.strokeStyle = 'rgba(20,14,10,0.6)';
@@ -1048,10 +1192,53 @@ function catmull(pts, t) {
   return [c(p0[0], p1[0], p2[0], p3[0]), c(p0[1], p1[1], p2[1], p3[1])];
 }
 
+/** The dragon's head in profile (facing right), shaped once and lit as if it were made of water. */
+let dragon = null;
+function dragonSprite() {
+  if (dragon) return dragon;
+  const W = 520, H = 380, make = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
+  const P = (x, pts, close = true) => { x.beginPath(); x.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 4) x.quadraticCurveTo(pts[i], pts[i + 1], pts[i + 2], pts[i + 3]); if (close) x.closePath(); };
+  const sil = make(), a = sil.getContext('2d');
+  a.fillStyle = a.strokeStyle = '#fff'; a.lineCap = a.lineJoin = 'round';
+  // mane: long blades of water swept back
+  for (const [y0, x1, y1, b] of [[92, 20, 18, 40], [128, 2, 78, 44], [168, 0, 150, 46], [206, 6, 222, 46], [238, 34, 296, 42], [250, 96, 344, 34]]) { P(a, [190, y0 - b / 2, 90, y0 - b * 0.7, x1, y1, 110, y0 + b * 0.5, 200, y0 + b * 0.7]); a.fill(); }
+  // horns
+  P(a, [226, 96, 170, 40, 78, 6, 168, 74, 252, 108]); a.fill();
+  P(a, [262, 92, 226, 46, 150, 2, 212, 66, 288, 102]); a.fill();
+  // skull and upper jaw, then the open lower jaw
+  P(a, [160, 150, 190, 82, 282, 88, 340, 92, 372, 122, 428, 112, 474, 138, 498, 152, 488, 178, 430, 190, 372, 188, 318, 192, 292, 226, 210, 270, 150, 226]); a.fill();
+  P(a, [226, 238, 292, 226, 330, 236, 392, 262, 452, 250, 470, 262, 452, 280, 380, 312, 300, 292, 236, 280, 214, 250]); a.fill();
+  // brow, nostril ridge, teeth, beard
+  P(a, [268, 104, 306, 62, 352, 80, 340, 104, 318, 118]); a.fill();
+  P(a, [440, 120, 462, 94, 486, 116, 486, 134, 470, 142]); a.fill();
+  for (const [x, l] of [[470, 34], [438, 22], [408, 20], [380, 18]]) { P(a, [x - 9, 180, x - 6, 190, x, 180 + l, x + 6, 190, x + 9, 180]); a.fill(); }
+  for (const [x, l] of [[446, 30], [414, 18], [384, 18]]) { P(a, [x - 8, 262, x - 5, 252, x, 258 - l, x + 5, 252, x + 8, 262]); a.fill(); }
+  for (const [x, l] of [[300, 60], [336, 46], [262, 70]]) { P(a, [x - 14, 284, x - 20, 310, x - 46, 288 + l, x - 4, 316, x + 14, 288]); a.fill(); }
+  a.lineWidth = 6; P(a, [462, 160, 520, 210, 440, 238, 380, 262, 330, 344], false); a.stroke();
+  // height: the outline, softened at two sizes, plus carved lines
+  const soft = n => { const s = make(), m = make(), y = m.getContext('2d'), z = s.getContext('2d'); y.drawImage(sil, 0, 0, W / n, H / n); z.imageSmoothingQuality = 'high'; z.drawImage(m, 0, 0, W / n, H / n, 0, 0, W, H); return z.getImageData(0, 0, W, H).data; };
+  const cut = make(), g = cut.getContext('2d');
+  g.strokeStyle = '#fff'; g.lineCap = 'round'; g.lineWidth = 5;
+  for (const l of [[250, 214, 330, 196, 430, 184], [282, 128, 320, 142, 356, 126], [196, 128, 214, 170, 190, 226], [226, 124, 246, 172, 222, 236], [396, 132, 420, 146, 452, 144], [250, 262, 320, 284, 420, 272]]) { P(g, l, false); g.stroke(); }
+  const s0 = a.getImageData(0, 0, W, H).data, s1 = soft(8), s2 = soft(26), gd = g.getImageData(0, 0, W, H).data, N = fbmTile();
+  const nz = (x, y, ch) => N[(((y & 255) << 8) | (x & 255)) * 4 + ch] / 255;
+  dragon = litSprite(W, H, (x, y) => {
+    const i = (y * W + x) * 4 + 3;
+    if (s0[i] < 90) return 0;
+    return clamp((s1[i] / 255) * 0.42 + (s2[i] / 255) * 0.62 - (gd[i] / 255) * 0.1 + (nz(x, y, 1) - 0.5) * 0.12, 0.02, 1.2);
+  }, (l, v, x, y) => {
+    const foam = clamp((0.42 - v) * 4) * 0.8 + clamp((nz(x, y, 2) - 0.72) * 3) * 0.5, hi = Math.max(0, l - 0.8) * 5;
+    const c = [lerp(6, 74, l) + hi * 170, lerp(46, 178, l) + hi * 110, lerp(112, 238, l) + hi * 40];
+    return [Math.min(255, lerp(c[0], 232, foam)), Math.min(255, lerp(c[1], 248, foam)), Math.min(255, lerp(c[2], 255, foam)), 0.95];
+  }, 13);
+  return dragon;
+}
+
 export class WaterDragon extends Effect {
   constructor(fx) {
     super(fx);
     this.dur = 5.4;
+    this.needsSnapshot = true;
     this.path = [[-0.15, 1.2], [0.08, 0.55], [0.22, 0.12], [0.5, 0.02], [0.8, 0.14], [0.93, 0.5], [0.7, 0.72], [0.5, 0.52]];
     this.trail = [];
     this.splashed = false;
@@ -1075,13 +1262,13 @@ export class WaterDragon extends Effect {
       this.fx.shake(24);
       for (let i = 0; i < 260 * ps.scale; i++) {
         const a = rand(0, TAU), sp = rand(300, 1600);
-        ps.emit({ x: W / 2, y: H / 2, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, ay: 900, drag: 0.8, life: rand(0.6, 1.4), size: rand(10, 40), sprite: Math.random() < 0.3 ? S.foam : S.water, alpha: 0.75 });
+        ps.emit({ x: W / 2, y: H / 2, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, ay: 900, drag: 0.8, life: rand(0.6, 1.4), size: rand(8, 30), sprite: Math.random() < 0.4 ? S.foam : S.water, alpha: 0.75, stretch: 0.02 });
       }
     }
     if (!this.splashed && this.trail.length > 4) {
       for (let i = ps.count(240, dt); i > 0; i--) {
         const p = this.trail[(Math.random() * this.trail.length) | 0];
-        ps.emit({ x: p.x + rand(-20, 20) * p.z, y: p.y + rand(-20, 20) * p.z, vx: rand(-90, 90), vy: rand(-80, 40), ay: 800, life: rand(0.5, 1.0), size: rand(5, 14) * p.z, sprite: Math.random() < 0.4 ? S.foam : S.water, alpha: 0.65 });
+        ps.emit({ x: p.x + rand(-20, 20) * p.z, y: p.y + rand(-20, 20) * p.z, vx: rand(-90, 90), vy: rand(-80, 40), ay: 800, life: rand(0.5, 1.0), size: rand(3, 9) * p.z, sprite: Math.random() < 0.55 ? S.foam : S.water, alpha: 0.7, stretch: 0.02 });
       }
     }
     if (this.t > this.dur) this.finish();
@@ -1090,6 +1277,12 @@ export class WaterDragon extends Effect {
     const tr = this.trail;
     if (tr.length < 3) return;
     const base = this.W * 0.034;
+    if (this.gl) {
+      this.drawRibbon(this.gl, tr, base);
+      this.gl.flush(ctx, this.W, this.H);
+      if (!this.splashed) this.drawHead(ctx, tr[tr.length - 1], tr[Math.max(0, tr.length - 4)], base);
+      return;
+    }
     ctx.save();
     for (let i = 0; i < tr.length; i++) {
       const p = tr[i];
@@ -1118,8 +1311,40 @@ export class WaterDragon extends Effect {
     if (!this.splashed) this.drawHead(ctx, tr[tr.length - 1], tr[Math.max(0, tr.length - 4)], base);
     ctx.restore();
   }
+  light() {
+    const h = this.head;
+    return h && !this.splashed ? { x: h.x, y: h.y, r: this.W * 0.4, color: '#4aa6e8', k: clamp(this.t / 0.5) * 0.8, dim: 0.34 } : null;
+  }
+  /** The body as one continuous tube: a strip of triangles that the water shader rounds and lights. */
+  drawRibbon(gl, tr, base) {
+    const verts = [], n = tr.length;
+    let along = this.fallen || 0;
+    for (let i = 0; i < n; i++) {
+      const a = tr[Math.max(0, i - 2)], b = tr[Math.min(n - 1, i + 2)], p = tr[i];
+      const l = Math.hypot(b.x - a.x, b.y - a.y) || 1, nx = -(b.y - a.y) / l, ny = (b.x - a.x) / l;
+      const u = i / (n - 1), r = base * p.z * (0.12 + 1.15 * Math.sin(Math.min(1, u * 1.25) * Math.PI * 0.5)) * (1 + 0.07 * Math.sin(i * 0.7 - this.t * 12));
+      if (i) along += Math.hypot(p.x - tr[i - 1].x, p.y - tr[i - 1].y) / (base * p.z);
+      verts.push(p.x - nx * r, p.y - ny * r, -1, along, p.x + nx * r, p.y + ny * r, 1, along);
+    }
+    gl.strip('water', verts, { src: this.fx.snapshot, A: [this.splashed ? clamp(n / 40) : clamp(this.t / 0.3), 0, 0, 0], B: [this.splashed ? 1 : 0.25, base, 0, 0] });
+  }
   drawHead(ctx, h, prev, base) {
     const ang = Math.atan2(h.y - prev.y, h.x - prev.x);
+    if (this.gl) {
+      const k = (base * h.z * 5.4) / 520;
+      ctx.save();
+      ctx.translate(h.x, h.y);
+      ctx.rotate(ang + Math.sin(this.t * 7) * 0.05);
+      if (Math.cos(ang) < 0) ctx.scale(1, -1); // keep the horns on top whichever way it swims
+      ctx.scale(k, k);
+      ctx.globalAlpha = clamp(this.t / 0.3) * clamp((9 - h.z) / 3);
+      ctx.drawImage(dragonSprite(), -190, -190);
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(this.S.ember, 55, -92, 74, 74);
+      ctx.drawImage(this.S.white, 78, -69, 28, 28);
+      ctx.restore();
+      return;
+    }
     const r = base * h.z * 1.5;
     ctx.save();
     ctx.translate(h.x, h.y);
@@ -1231,6 +1456,7 @@ export class Tsukuyomi extends Effect {
     ctx.globalCompositeOperation = 'source-over';
     ctx.drawImage(moonCanvas('red'), x - r, y - r, r * 2, r * 2);
     ctx.restore();
+    if (this.gl) this.gl.quad('sky', 0, 0, W, H, { A: [x, y, r, k], K: [1, 0.13, 0.07] });
   }
   draw(ctx) {
     const k = this.modeWeight();
@@ -1299,6 +1525,7 @@ export class InfiniteTsukuyomi extends Effect {
     this.dur = 9.5;
     this.mode = 'infinite';
     this.hasBack = true;
+    this.needsSeg = true; // the moon rises behind you
     fx.sfx.drone(9);
     fx.sfx.shimmer();
     fx.flash('#ffffff', 0.8, 1.2);
@@ -1325,8 +1552,19 @@ export class InfiniteTsukuyomi extends Effect {
     bg.addColorStop(1, 'rgba(220,200,255,0)');
     ctx.fillStyle = bg;
     const bw = r * (1.4 + 0.1 * Math.sin(this.t * 3));
-    ctx.fillRect(x - bw, y, bw * 2, H);
-    ctx.drawImage(this.S.moonlight, x - r * 3, y - r * 3, r * 6, r * 6);
+    if (!this.gl) { // the shader sky has its own rays
+      ctx.fillRect(x - bw, y, bw * 2, H);
+      ctx.drawImage(this.S.moonlight, x - r * 3, y - r * 3, r * 6, r * 6);
+    } else {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = k * 0.62;
+      ctx.fillStyle = '#1c1438';
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = k * 0.4;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(this.S.moonlight, x - r * 2.2, y - r * 2.2, r * 4.4, r * 4.4);
+      ctx.globalAlpha = k;
+    }
     ctx.globalCompositeOperation = 'source-over';
     ctx.drawImage(moonCanvas('white'), x - r, y - r, r * 2, r * 2);
     ctx.save();
@@ -1339,6 +1577,7 @@ export class InfiniteTsukuyomi extends Effect {
     ctx.drawImage(patternCanvas('rinne_sharingan'), -r * 0.98, -r * 0.98, r * 1.96, r * 1.96);
     ctx.restore();
     ctx.restore();
+    if (this.gl) this.gl.quad('sky', 0, 0, W, H, { A: [x, y, r, k], K: [0.8, 0.68, 1] });
   }
 }
 
@@ -1352,7 +1591,7 @@ export class Amaterasu extends Effect {
     this.idle = 0;
   }
   ignite(x, y, scale) {
-    this.fires.push({ x, y, age: 0, life: rand(7, 9.5), scale });
+    this.fires.push({ x, y, age: 0, life: rand(7, 9.5), scale, seed: rand(0, 1) });
     if (this.fires.length > 16) this.fires.shift();
     this.idle = 0;
   }
@@ -1361,12 +1600,18 @@ export class Amaterasu extends Effect {
   }
   update(dt) {
     super.update(dt);
-    const ps = this.ps, S = this.S;
+    const ps = this.ps, S = this.S, gl = this.gl;
     for (const f of this.fires) {
       f.age += dt;
       const grow = clamp(f.age / 0.35), fade = clamp((f.life - f.age) / 1.2);
       const s = f.scale * grow * fade;
       if (s < 2) continue;
+      if (gl) {
+        for (let i = ps.count(12, dt); i > 0; i--) {
+          ps.emit({ x: f.x + rand(-0.45, 0.45) * s, y: f.y - rand(0, 0.7) * s, vx: rand(-25, 25), vy: -rand(0.9, 1.9) * s, life: rand(0.5, 1), size: rand(3, 7), size1: 1, sprite: S.violetRim, stretch: 0.03 });
+        }
+        continue;
+      }
       for (let i = ps.count(55, dt); i > 0; i--) {
         ps.emit({ x: f.x + rand(-0.45, 0.45) * s, y: f.y + rand(-0.15, 0.2) * s, vx: rand(-25, 25), vy: -rand(1.0, 2.0) * s, drag: 0.5, life: rand(0.55, 1.0), size: s * rand(0.55, 0.9), size1: s * 0.25, sprite: pick(S.black), blend: 'source-over', alpha: 0.95, rot: rand(0, TAU), vr: rand(-1.5, 1.5), fadeIn: 0.05 });
       }
@@ -1381,7 +1626,17 @@ export class Amaterasu extends Effect {
       if (this.idle > 0.5) this.finish();
     }
   }
+  light() {
+    const f = this.fires[this.fires.length - 1];
+    return f ? { x: f.x, y: f.y - f.scale * 0.6, r: f.scale * 4.5, color: '#b0265e', k: clamp(f.age / 0.4) * clamp((f.life - f.age) / 1.2) * rand(0.8, 1) * 0.8, dim: 0.3 } : null;
+  }
   draw(ctx) {
+    if (this.gl) {
+      for (const f of this.fires) {
+        const s = f.scale * (0.5 + 0.5 * easeOut(f.age / 0.5)) * 1.12;
+        this.gl.quad('black', f.x - s * 1.2, f.y - s * 1.7, s * 2.4, s * 2.15, { A: [f.x, f.y, s, f.seed], B: [clamp(f.age / 0.3) * clamp((f.life - f.age) / 1.2), 0, 0, 0] });
+      }
+    }
     const f = this.face, tr = this.tear;
     if (!f || !tr) return;
     const eye = f[tr.side];
@@ -1416,6 +1671,7 @@ export class Kamui extends Effect {
     this.Rmax = Math.min(this.W, this.H) * 0.3;
     fx.sfx.vortex(2.7);
   }
+  light() { return { x: this.x, y: this.y, r: this.Rmax * 3, color: '#8a6cff', k: this.env() * 0.55, dim: 0.34 }; }
   env() {
     const t = this.t;
     if (t < 0.6) return easeOut(t / 0.6);
@@ -1429,7 +1685,7 @@ export class Kamui extends Effect {
     const R = this.Rmax * this.env();
     for (let i = ps.count(60, dt); i > 0; i--) {
       const a = rand(0, TAU), r = R * rand(1, 1.4);
-      ps.emit({ x: this.x + Math.cos(a) * r, y: this.y + Math.sin(a) * r, vx: -Math.cos(a) * R * 1.4 - Math.sin(a) * R * 2.2, vy: -Math.sin(a) * R * 1.4 + Math.cos(a) * R * 2.2, life: 0.5, size: rand(3, 7), sprite: this.S.purple, alpha: 0.7 });
+      ps.emit({ x: this.x + Math.cos(a) * r, y: this.y + Math.sin(a) * r, vx: -Math.cos(a) * R * 1.4 - Math.sin(a) * R * 2.2, vy: -Math.sin(a) * R * 1.4 + Math.cos(a) * R * 2.2, life: 0.5, size: rand(3, 6), sprite: this.S.purple, alpha: 0.7, stretch: 0.03 });
     }
     if (this.t > this.dur) this.finish();
   }
@@ -1439,6 +1695,11 @@ export class Kamui extends Effect {
     const R = this.Rmax * e;
     if (R < 3) return;
     const { x, y } = this;
+    if (this.gl && snap) {
+      const m = R * 1.25;
+      this.gl.quad('warp', x - m, y - m, m * 2, m * 2, { src: snap, A: [x, y, R, e], t: this.t });
+      return;
+    }
     if (snap) {
       const N = 16;
       for (let i = 0; i < N; i++) {
@@ -1612,7 +1873,13 @@ export class Susanoo extends Effect {
 
   drawBack(ctx) {
     const flick = 0.85 + 0.15 * Math.sin(this.t * 17) * Math.sin(this.t * 7.3);
-    const cx = this.face ? this.face.nose.x : this.W / 2;
+    const cx = this.face ? this.face.nose.x : this.W / 2, gl = this.gl;
+    if (gl) {
+      if (!this.fx.mask || !this.fx.mask.ready) return;
+      this.burnGuardian(gl, 0.95);
+      gl.quad('aura', 0, 0, this.W, this.H, { src: this.fx.mask.canvas, A: [this.fx.mask.mirror ? 1 : 0, cx, this.frame().u * 1.15, this.k * flick], K: unit(this.color) });
+      return;
+    }
     const ok = this.fx.drawAura(ctx, this.color, 1.08, 18, 0.9 * this.k * flick, cx);
     this.fx.drawAura(ctx, this.color, 1.22, 34, 0.42 * this.k * (0.8 + 0.2 * Math.sin(this.t * 2.2)), cx);
     this.drawGuardian(ctx, ok ? 0.9 : 0);
@@ -1620,10 +1887,29 @@ export class Susanoo extends Effect {
 
   draw(ctx) {
     // Without a body outline the guardian can't sit behind you, so draw a fainter version in front.
-    if (!(this.fx.mask && this.fx.mask.ready)) this.drawGuardian(ctx, 0.42);
+    if (this.fx.mask && this.fx.mask.ready) return;
+    if (this.gl) this.burnGuardian(this.gl, 0.5); else this.drawGuardian(ctx, 0.42);
   }
 
-  drawGuardian(ctx, alpha) {
+  /** Draw the guardian's figure on a small canvas and let the shader set it alight. */
+  burnGuardian(gl, strength) {
+    const c = this.fig || (this.fig = document.createElement('canvas')), q = 0.5;
+    const w = Math.round(this.W * q), h = Math.round(this.H * q);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    const x = c.getContext('2d');
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    x.clearRect(0, 0, w, h);
+    x.setTransform(q, 0, 0, q, 0, 0);
+    this.drawGuardian(x, 0.9, true);
+    gl.quad('guardian', 0, 0, this.W, this.H, { src: c, A: [this.frame().u * 0.62, strength, 0, 0], K: unit(this.color) });
+  }
+
+  light() {
+    const f = this.frame();
+    return { x: f.x, y: f.y + f.u * 0.6, r: f.u * 7, color: this.color, k: this.k * 0.34 * rand(0.94, 1), dim: 0.62 };
+  }
+
+  drawGuardian(ctx, alpha, solid = false) {
     if (alpha <= 0) return;
     const fr = this.frame(), t = this.t;
     const breathe = 1 + 0.012 * Math.sin(t * 2.2);
@@ -1669,6 +1955,13 @@ export class Susanoo extends Effect {
     this.drawMotifBack(ctx, A, stage(1.9, 0.9), bone, plate);
     // The towering chakra-flame body: translucent masses filled with rising flame texture.
     this.drawFlameBody(ctx, A, fr, stage(0.15, 1.6));
+    if (solid) {
+      this.drawBody(ctx, A, stage);
+      this.drawHelm(ctx, A, stage(1.4, 0.7), bone, plate, true);
+      this.drawArmour(ctx, A, stage(1.9, 0.9), bone, plate);
+      ctx.restore();
+      return;
+    }
     this.drawSwirls(ctx, A, stage(1.6, 1.0));
 
     // Spine and ribs.
@@ -1766,20 +2059,86 @@ export class Susanoo extends Effect {
     ctx.restore();
   }
 
-  drawHelm(ctx, A, p, bone, plate) {
+  /**
+   * The armoured giant the shader sets alight: ribs, arms and layered shoulder plates as solid shapes,
+   * dark in the gaps and bright along the upper edges. It assembles from the spine outwards.
+   */
+  drawBody(ctx, A, stage) {
+    const shape = (p, fill, rim, path) => {
+      if (p <= 0) return;
+      ctx.beginPath();
+      path();
+      ctx.globalCompositeOperation = 'destination-out'; // clear what is behind, so plates overlap cleanly
+      ctx.globalAlpha = p * 0.85;
+      ctx.fill();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = A * fill * p;
+      ctx.fill();
+      if (rim) { ctx.globalAlpha = A * rim * p; ctx.lineWidth = 0.05; ctx.stroke(); }
+    };
+    ctx.setLineDash([]);
+    for (const s of [-1, 1]) {
+      // ribs: tapered crescents wrapping round you, one after another
+      for (let i = 5; i >= 0; i--) {
+        const p = stage(0.35 + i * 0.1, 0.4), y = 0.42 + i * 0.44, r = (2.02 - i * 0.09) * (0.3 + 0.7 * easeOut(p));
+        shape(p, 0.62 - i * 0.04, 0.55, () => {
+          ctx.moveTo(0, y - 0.1);
+          ctx.bezierCurveTo(s * r * 0.55, y - 0.52, s * r * 1.02, y - 0.36, s * r, y + 0.42);
+          ctx.bezierCurveTo(s * r * 0.86, y - 0.02, s * r * 0.5, y - 0.16, 0, y + 0.14);
+        });
+      }
+      // arms: upper arm, forearm guard, fist
+      const pa = stage(1.0, 0.6), pf = stage(1.25, 0.6), sway = Math.sin(this.t * 1.7 + s) * 0.05;
+      shape(pa, 0.42, 0.5, () => { ctx.moveTo(s * 2.05, 0.4); ctx.quadraticCurveTo(s * 2.95, 0.6, s * (3.05 + sway), 1.95); ctx.lineTo(s * (2.5 + sway), 2.02); ctx.quadraticCurveTo(s * 2.35, 1.1, s * 1.95, 0.8); });
+      shape(pf, 0.55, 0.6, () => { ctx.moveTo(s * (3.18 + sway), 1.78); ctx.quadraticCurveTo(s * (3.25 + sway), 2.7, s * 2.72, 3.4); ctx.lineTo(s * 2.12, 3.3); ctx.quadraticCurveTo(s * 2.5, 2.6, s * (2.42 + sway), 1.86); });
+      shape(pf, 0.7, 0.6, () => { ctx.ellipse(s * 2.35, 3.6, 0.42, 0.36, s * 0.4, 0, TAU); });
+      // three overlapping shoulder plates, lowest first
+      for (let i = 2; i >= 0; i--) {
+        const p = stage(1.3 + (2 - i) * 0.16, 0.4), x = 2.12 + i * 0.2, y = 0.02 + i * 0.32, w = 0.95 - i * 0.1;
+        shape(p, 0.58 - i * 0.08, 0.85, () => {
+          ctx.moveTo(s * (x - w), y + 0.16);
+          ctx.quadraticCurveTo(s * (x - w * 0.4), y - 0.66, s * (x + w * 0.62), y - 0.34);
+          ctx.quadraticCurveTo(s * (x + w * 1.02), y - 0.06, s * (x + w * 0.96), y + 0.46);
+          ctx.quadraticCurveTo(s * (x + w * 0.2), y + 0.02, s * (x - w), y + 0.16);
+        });
+      }
+      // neck guard rising from the collar to the helm
+      shape(stage(1.2, 0.5), 0.4, 0.5, () => { ctx.moveTo(s * 0.35, 0.3); ctx.quadraticCurveTo(s * 1.5, 0.1, s * 1.62, -0.55); ctx.quadraticCurveTo(s * 1.1, -0.35, s * 0.8, -0.9); ctx.lineTo(s * 0.4, -0.5); });
+    }
+    // helm: brow, cheek guards and a crest, with the sockets left dark
+    const p = stage(1.4, 0.7), cy = this.fr.helmY;
+    shape(p, 0.6, 0.8, () => {
+      ctx.moveTo(0, cy - 1.12);
+      ctx.bezierCurveTo(0.8, cy - 1.14, 1.2, cy - 0.6, 1.18, cy + 0.1);
+      ctx.quadraticCurveTo(1.32, cy + 0.7, 0.98, cy + 1.25);
+      ctx.lineTo(0.62, cy + 0.7); ctx.lineTo(-0.62, cy + 0.7); ctx.lineTo(-0.98, cy + 1.25);
+      ctx.quadraticCurveTo(-1.32, cy + 0.7, -1.18, cy + 0.1);
+      ctx.bezierCurveTo(-1.2, cy - 0.6, -0.8, cy - 1.14, 0, cy - 1.12);
+    });
+    if (p > 0) {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.globalAlpha = 0.9 * p;
+      for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(s * 0.12, cy - 0.12); ctx.lineTo(s * 0.92, cy - 0.5); ctx.quadraticCurveTo(s * 0.95, cy - 0.05, s * 0.3, cy + 0.12); ctx.fill(); }
+      ctx.globalCompositeOperation = 'lighter';
+    }
+    shape(p, 0.8, 0.9, () => { ctx.moveTo(0, cy - 1.42); ctx.lineTo(0.2, cy - 0.72); ctx.lineTo(0, cy - 0.2); ctx.lineTo(-0.2, cy - 0.72); });
+  }
+
+  drawHelm(ctx, A, p, bone, plate, solid = false) {
     if (p <= 0) return;
     const v = this.variant, cy = this.fr ? this.fr.helmY : -2.05;
     const arc = (r) => () => { ctx.beginPath(); ctx.arc(0, cy, r, Math.PI * 0.95, Math.PI * 2.05); };
-    bone(arc(1.05), 0.07, p);
-    bone(() => { ctx.beginPath(); ctx.moveTo(-1.02, cy + 0.15); ctx.quadraticCurveTo(-0.9, cy + 1.0, 0, cy + 1.15); ctx.quadraticCurveTo(0.9, cy + 1.0, 1.02, cy + 0.15); }, 0.06, p);
+    if (!solid) bone(arc(1.05), 0.07, p);
+    if (!solid) bone(() => { ctx.beginPath(); ctx.moveTo(-1.02, cy + 0.15); ctx.quadraticCurveTo(-0.9, cy + 1.0, 0, cy + 1.15); ctx.quadraticCurveTo(0.9, cy + 1.0, 1.02, cy + 0.15); }, 0.06, p);
     // Glowing eyes: a hot core inside a soft halo, brighter than the body around them.
     for (const sx of [-1, 1]) {
       ctx.globalAlpha = A * 0.45 * p;
-      ctx.drawImage(glowSprite('#ffd27a', 48, 0.2), sx * 0.38 - 0.42, cy + 0.1 - 0.42, 0.84, 0.84);
+      const ex = sx * (solid ? 0.52 : 0.38), ey = cy + (solid ? -0.18 : 0.1);
+      ctx.drawImage(glowSprite('#ffd27a', 48, 0.2), ex - 0.42, ey - 0.42, 0.84, 0.84);
       ctx.globalAlpha = A * p;
       ctx.fillStyle = '#fff1c4';
       ctx.beginPath();
-      ctx.ellipse(sx * 0.38, cy + 0.1, 0.22, 0.08, sx * -0.25, 0, TAU);
+      ctx.ellipse(ex, ey, 0.24, 0.075, sx * -0.4, 0, TAU);
       ctx.fill();
     }
     ctx.fillStyle = this.color;
@@ -1902,6 +2261,10 @@ export class ShinraTensei extends Effect {
     const a = 1 - k;
     const { x, y } = this.o;
     const snap = this.fx.snapshot;
+    if (this.gl && snap) {
+      if (a > 0.02) this.gl.quad('shock', 0, 0, this.W, this.H, { src: snap, A: [x, y, r, this.H * (0.1 + 0.12 * k)], B: [Math.sqrt(a), 0, 0, 0] });
+      return;
+    }
     if (snap && a > 0.02) {
       ctx.save();
       ctx.beginPath();
@@ -1961,6 +2324,12 @@ export class ByakuganSight extends Effect {
   }
   drawBack(ctx) {
     const cx = this.face ? this.face.nose.x : this.W / 2;
+    const m = this.fx.mask;
+    if (this.gl && m && m.ready) {
+      const h = (this.face ? this.face.faceW : this.W * 0.14) * 0.4;
+      this.gl.quad('aura', 0, 0, this.W, this.H, { src: m.canvas, A: [m.mirror ? 1 : 0, cx, h, 0.8 * this.k], K: unit('#6fa8ff') });
+      return;
+    }
     this.fx.drawAura(ctx, '#6fa8ff', 1.02, 10, 0.75 * this.k, cx);
   }
   draw(ctx) {
@@ -2039,7 +2408,7 @@ export class SealBurst extends Effect {
     const ps = this.ps;
     for (let i = 0; i < 26 * ps.scale; i++) {
       const a = rand(0, TAU), sp = rand(120, 380);
-      ps.emit({ x: at.x, y: at.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, drag: 3, life: rand(0.4, 0.8), size: rand(8, 20), sprite: this.S.chakra, alpha: 0.9 });
+      ps.emit({ x: at.x, y: at.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, drag: 3, life: rand(0.4, 0.8), size: rand(6, 13), sprite: this.S.chakra, alpha: 0.9, stretch: 0.03 });
     }
   }
   update(dt) { super.update(dt); if (this.t > this.dur) this.finish(); }
