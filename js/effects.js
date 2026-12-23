@@ -28,6 +28,7 @@ export class FX {
     this.hud = [];
     this.snapshot = null;      // canvas copy of the frame (set by main)
     this.person = null;        // { ready, canvas, history(delay) } (set by main)
+    this.preview = false;      // the camera is off (set by main)
     this.mask = null;          // { ready, canvas, mirror, edges } (set by main)
     this.auraCanvas = document.createElement('canvas');
     this.spr = {
@@ -46,6 +47,7 @@ export class FX {
       water: glowSprite('#7fd3ff', 48, 0.35),
       foam: glowSprite('#effcff', 32, 0.5),
       ember: glowSprite('#ffb347', 32, 0.45),
+      eyeGlow: glowSprite('#ffb347', 256, 0.12),
       chakra: glowSprite('#58b4ff', 48, 0.3),
       moonlight: glowSprite('#f2e8ff', 64, 0.2),
     };
@@ -170,7 +172,7 @@ export class FX {
       ctx.fillRect(0, 0, W, H);
       ctx.restore();
     }
-    for (const c of this.callouts) drawCallout(ctx, c, W, H);
+    for (const c of this.callouts) drawCallout(ctx, c, W, H, this.visibleW || W);
   }
 
   shake(a) { this.shakeAmt = Math.max(this.shakeAmt, a); }
@@ -348,11 +350,11 @@ function makeCalloutText(c) {
   return cv;
 }
 
-function drawCallout(ctx, c, W, H) {
+function drawCallout(ctx, c, W, H, visibleW) {
   const kIn = easeOut(c.t / 0.28);
   const kOut = c.t > c.dur - 0.45 ? clamp((c.dur - c.t) / 0.45) : 1;
   const cy = H * 0.19;
-  const bw = Math.min(W * 0.64, H * 1.15), bh = bw * 0.24;
+  const bw = Math.min(W * 0.64, H * 1.15, visibleW * 1.04), bh = bw * 0.24;
   ctx.save();
   // brush stroke wipes in from the left
   ctx.save();
@@ -938,7 +940,7 @@ export class Summoning extends Effect {
   }
   drawBack(ctx) {
     this.drawSealCircle(ctx);
-    if (!this.fx.mask || !this.fx.mask.ready) return;
+    if (!this.shows) return;
     const { k, x, y, w, h } = this.beast();
     if (k <= 0) return;
     ctx.save();
@@ -946,6 +948,8 @@ export class Summoning extends Effect {
     ctx.drawImage(beastSprite(), x, y, w, h);
     ctx.restore();
   }
+  /** The toad stands behind you, so with the camera on it waits for your outline. The preview has nobody in front. */
+  get shows() { return this.fx.preview || !!(this.fx.mask && this.fx.mask.ready); }
   /** Where the summoned toad is right now; k is how far it has come up. */
   beast() {
     const t = this.t, k = easeOut((t - 0.85) / 0.9) * clamp((5.9 - t) / 0.7);
@@ -998,7 +1002,7 @@ export class Summoning extends Effect {
     const a = clamp((t - 1.3) / 0.6) * clamp((5.6 - t) / 0.7);
     const W = this.W, H = this.H;
     const blink = t > 3.4 && t < 3.6 ? 0.12 : 1;
-    const B = this.beast(), seen = this.fx.mask && this.fx.mask.ready;
+    const B = this.beast(), seen = this.shows;
     const ex = seen ? B.w * BEAST_EYE.x : W * 0.15, ey = seen ? B.y + B.h * BEAST_EYE.y : H * 0.36, er = seen ? B.w * 0.052 : Math.min(W, H) * 0.075;
     ctx.save();
     for (const sx of [-1, 1]) {
@@ -1008,7 +1012,7 @@ export class Summoning extends Effect {
       ctx.rotate(sx * 0.18);
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = 0.55 * a;
-      ctx.drawImage(this.S.ember, -er * 3, -er * 3, er * 6, er * 6);
+      ctx.drawImage(this.S.eyeGlow, -er * 3, -er * 3, er * 6, er * 6);
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = a;
       ctx.scale(1, blink);

@@ -93,7 +93,7 @@ export class UI {
   buildAbilities() {
     const list = $('#abilityList');
     for (const a of ABILITIES) {
-      list.append(h('li', { 'data-id': a.id }, h('button', { class: 'ability', title: `${a.kanji} · ${a.name}: ${a.how} (key ${a.key.toUpperCase()})`, onclick: () => this.app.useAbility(a.id, { source: 'button' }) },
+      list.append(h('li', { 'data-id': a.id }, h('button', { class: 'ability', title: `${a.kanji} · ${a.name}: ${a.how} (key ${a.key.toUpperCase()})`, onclick: () => { this.closePanels(); this.app.useAbility(a.id, { source: 'button' }); } },
         h('span', { class: 'kj' }, a.kanji.slice(0, 2)),
         h('span', { class: 'n' }, a.name),
         h('span', { class: 'h' }, a.how),
@@ -127,6 +127,9 @@ export class UI {
     }
   }
 
+  /** On a phone the lists cover the picture, so they step aside for what you cast. */
+  closePanels() { $('.app').classList.remove('show-eyes', 'show-jutsu'); }
+
   /* ───────── Jutsu rail ───────── */
   buildJutsuList() {
     const list = $('#jutsuList');
@@ -138,7 +141,7 @@ export class UI {
       list.append(h('li', { class: 'jutsu', 'data-id': j.id, title: `${j.kanji} · ${j.romaji}` },
         h('div', { class: 'jutsu-line' },
           h('span', { class: 'jutsu-name' }, j.name),
-          h('button', { class: 'cast-btn', title: 'Cast now, without seals', onclick: () => this.app.castJutsu(j.id, { source: 'button' }) }, 'Cast')),
+          h('button', { class: 'cast-btn', title: 'Cast now, without seals', onclick: () => { this.closePanels(); this.app.castJutsu(j.id, { source: 'button' }); } }, 'Cast')),
         detail));
     }
     $('#btnSealGuide').addEventListener('click', () => { this.openModal('guideModal'); this.showGuideTab('seals'); });
