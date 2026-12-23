@@ -1170,17 +1170,18 @@ class App {
   drawEmblem() {
     const c = $('#emblem');
     const x = c.getContext('2d');
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     let a = 0;
     const draw = () => {
       if ($('#startScreen').classList.contains('hidden')) return;
       a += 0.012;
-      x.clearRect(0, 0, 192, 192);
+      x.clearRect(0, 0, 680, 680);
       x.save();
-      x.translate(96, 96);
+      x.translate(340, 340);
       x.rotate(a);
-      x.drawImage(patternCanvas('ms_itachi'), -92, -92, 184, 184);
+      x.drawImage(patternCanvas('ms_itachi'), -326, -326, 652, 652);
       x.restore();
-      requestAnimationFrame(draw);
+      if (!still) requestAnimationFrame(draw);
     };
     draw();
   }
